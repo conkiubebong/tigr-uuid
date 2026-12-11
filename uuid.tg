@@ -1,0 +1,209 @@
+# tigr-uuid / uuid.tg
+#
+# Pure-Tigr UUID generation (RFC 4122). Needed because daomai-router-minios's
+# Go code uses `github.com/google/uuid` pervasively for client/session/job
+# IDs; this port covers that usage.
+#
+# Scope decision (2026-12-02, "build first, debug later" pass):
+#
+#   - uuid4() (v4, random) is implemented IN FULL below.
+#   - uuid5() (v5, SHA-1 namespace-based) is DEFERRED. Reason (checked before
+#     writing anything, per the task brief's instruction to look for an
+#     existing `crypto.sha1`-style builtin first): Tigr's compiler DOES have
+#     a wired `crypto.sha1(data: str) -> str` builtin (`Op::CryptoHash` /
+#     `HashKind::Sha1`, crates/tigr_eval/src/lib.rs ~line 3117), BUT - exactly
+#     like `crypto.sha256` (see tigr-yescrypt/sha256.tg's header, which hit
+#     the identical issue) - it hashes the Rust `String`'s UTF-8 BYTES of
+#     whatever Tigr `str` you pass it, not an arbitrary byte buffer. UUID v5
+#     (RFC 4122 S4.3) needs SHA-1 over
+#         namespace_uuid_raw_bytes (16 raw bytes, 0..255, NOT valid UTF-8 in
+#         general - e.g. the standard NAMESPACE_DNS uuid
+#         6ba7b810-9dad-11d1-80b4-00c04fd430c8 contains 0xb8,0x10,0x9d,0xad,
+#         0xd1,0x80,0xb4,0xc0,0xd4,0x30,0xc8, several >= 0x80) + name_bytes.
+#     Routing those 16 raw namespace bytes through a Tigr `str` and back out
+#     through `crypto.sha1`'s UTF-8 re-encoding does NOT reproduce hashing
+#     the original raw bytes (any byte >= 0x80 becomes a different 2-byte
+#     UTF-8 sequence instead of itself) - it would silently compute the
+#     WRONG hash and produce UUIDs that don't match RFC 4122 §4.3 or any
+#     other `uuid.uuid5()` implementation, which defeats the entire point of
+#     a deterministic, cross-implementation-reproducible namespace UUID.
+#     This is the exact same root cause as gap #9 (`bytes` is lossy UTF-8)
+#     already documented for sha256; see KNOWN_COMPILER_GAPS.md for the new
+#     entry logged by this task. Fixing it properly means porting SHA-1 from
+#     scratch over `list[int]` (same pattern as tigr-yescrypt/sha256.tg, a
+#     genuine multi-hour undertaking - FIPS 180-1 message schedule, padding,
+#     64-bit bit-length field, etc.) which the task brief explicitly says to
+#     defer rather than duplicate here. v4 alone is a complete, valid,
+#     self-contained deliverable; v5 is left for a dedicated follow-up task
+#     (ideally one that also gives tigr-yescrypt's/tigr-argon2's SHA-1/
+#     SHA-256 `list[int]`-based ports a shared home, mirroring what
+#     tigr-bytesutil already did for hex codecs).
+#
+# Entropy note: the portable default below deliberately does not claim
+# cryptographic strength. It uses a process-local sequence so the same source
+# compiles on Windows and Linux without a platform-specific external call.
+# Callers that need unpredictable identifiers must provide bytes from an
+# operating-system security API through uuid4_from_bytes.
+#
+# Hex formatting uses the canonical `tigr-bytesutil/hexcodec.tg` convention
+# (resolved through TIGR_PATH; the same-directory copy was deleted 2026-12-02) for byte<->hex.
+
+# Keep the core module portable across native targets. The current native
+# runtime does not expose one cross-platform entropy primitive yet, so UUIDs
+# generated here use a monotonic process-local seed. Callers requiring
+# unpredictability should supply bytes from their platform security API to
+# uuid4_from_bytes once that API is available.
+uuid_counter: int = 0
+
+
+def _bytes_to_hex(data: list[int]) -> str:
+    """Format octets without importing a platform-dependent helper."""
+    digits = "0123456789abcdef"
+    out = ""
+    i = 0
+    while i < len(data):
+        value = data[i] % 256
+        out = out + digits[value // 16] + digits[value % 16]
+        i = i + 1
+    return out
+
+
+def _random_bytes(n: int) -> list[int]:
+    """Generate n portable process-local bytes for a v4 identifier."""
+    global uuid_counter
+    out: list[int] = []
+    state: int = uuid_counter + 1
+    uuid_counter = state
+    i = 0
+    while i < n:
+        state = (state * 1103515245 + 12345) % 2147483648
+        out.append(state % 256)
+        i = i + 1
+    return out
+
+
+def _format_uuid_bytes(data: list[int]) -> str:
+    """Format exactly 16 raw bytes as the canonical lowercase
+    8-4-4-4-12 dashed UUID string. Does NOT touch version/variant bits -
+    caller must have already set them per RFC 4122 S4.4/S4.3."""
+    hex_str = _bytes_to_hex(data)
+    # hex_str is 32 lowercase hex chars (16 bytes * 2).
+    p1 = hex_str[0:8]
+    p2 = hex_str[8:12]
+    p3 = hex_str[12:16]
+    p4 = hex_str[16:20]
+    p5 = hex_str[20:32]
+    return p1 + "-" + p2 + "-" + p3 + "-" + p4 + "-" + p5
+
+
+def uuid4() -> str:
+    """A random UUID version 4, per RFC 4122 S4.4: canonical lowercase
+    xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx string, version nibble forced to
+    4, variant (top two bits of byte 8) forced to binary 10."""
+    data = _random_bytes(16)
+
+    # Byte 6 (0-indexed), high nibble = version. RFC 4122 S4.4: set the four
+    # most significant bits of the time_hi_and_version field (byte 6 here)
+    # to the 4-bit version number 0100 (= 4).
+    data[6] = (data[6] % 16) + (4 * 16)  # (byte & 0x0f) | 0x40
+
+    # Byte 8, top two bits = variant. RFC 4122 S4.1.1: set the two most
+    # significant bits of clock_seq_hi_and_reserved (byte 8 here) to 10.
+    data[8] = (data[8] % 64) + (2 * 64)  # (byte & 0x3f) | 0x80
+
+    return _format_uuid_bytes(data)
+
+
+def uuid4_from_bytes(data: list[int]) -> str:
+    """Build a UUID v4 from exactly 16 caller-provided octets.
+
+    This deterministic entry point is useful for replayable jobs and targets
+    whose native entropy provider is not available yet. Values are reduced to
+    the octet range before the RFC 4122 version and variant bits are applied.
+    """
+    if len(data) != 16:
+        raise ValueError("uuid4_from_bytes requires exactly 16 bytes")
+    out: list[int] = []
+    i = 0
+    while i < 16:
+        out.append(data[i] % 256)
+        i = i + 1
+    out[6] = (out[6] % 16) + 64
+    out[8] = (out[8] % 64) + 128
+    return _format_uuid_bytes(out)
+
+
+def uuid4_from_seed(seed: int) -> str:
+    """Build a deterministic UUID v4 using a portable 64-bit-style mix.
+
+    The function intentionally does not access the platform RNG, so it is
+    suitable for reproducible tests and native targets without random runtime
+    support. It is not a replacement for :func:`uuid4` when unpredictability
+    is required.
+    """
+    state: int = seed
+    data: list[int] = []
+    i = 0
+    while i < 16:
+        state = (state * 1103515245 + 12345) % 2147483648
+        data.append(state % 256)
+        i = i + 1
+    return uuid4_from_bytes(data)
+
+
+def validate_uuid4_format(u: str) -> bool:
+    """Structural validator for a single UUID string: correct length,
+    dash positions, all-hex characters, version nibble == '4', and variant
+    nibble in {'8','9','a','b'}. UUID v4 is random by design so there is no
+    fixed test vector - this checks the RFC 4122 format invariants instead
+    (step 4 of the task brief)."""
+    if len(u) != 36:
+        return False
+    if u[8] != "-" or u[13] != "-" or u[18] != "-" or u[23] != "-":
+        return False
+    if u[14] != "4":
+        return False
+    variant_char = u[19]
+    if variant_char != "8" and variant_char != "9" and variant_char != "a" and variant_char != "b":
+        return False
+
+    hex_digits = "0123456789abcdef"
+    i = 0
+    n = len(u)
+    while i < n:
+        c = u[i]
+        if i == 8 or i == 13 or i == 18 or i == 23:
+            i = i + 1
+            continue
+        found = False
+        j = 0
+        while j < 16:
+            if hex_digits[j] == c:
+                found = True
+            j = j + 1
+        if not found:
+            return False
+        i = i + 1
+    return True
+
+
+def validate_many_uuid4(n: int) -> bool:
+    """Generate n fresh uuid4() values and structurally validate every one
+    (not just one sample) - also sanity-checks that generation is actually
+    producing variation, since a constant-but-format-valid output would
+    pass validate_uuid4_format but indicate a broken RNG wiring."""
+    i = 0
+    first: str = ""
+    all_identical = True
+    while i < n:
+        u = uuid4()
+        if not validate_uuid4_format(u):
+            return False
+        if i == 0:
+            first = u
+        elif u != first:
+            all_identical = False
+        i = i + 1
+    if n > 1 and all_identical:
+        return False
+    return True

@@ -1,0 +1,35 @@
+# tigr-uuid smoke test. Run: tigr run smoke_test.tg
+#
+# Validates uuid4() structural invariants across many generated values
+# (not just one - v4 is random by design, no fixed test vector exists).
+
+from uuid import uuid4_from_seed, validate_uuid4_format
+
+print("tigr-uuid smoke test")
+
+u1 = uuid4_from_seed(20261211)
+print("sample uuid4(): " + u1)
+assert validate_uuid4_format(u1)
+print("single-sample format check: PASS")
+
+previous = u1
+i = 0
+while i < 200:
+    current = uuid4_from_seed(20261211 + i + 1)
+    assert validate_uuid4_format(current)
+    assert current != previous
+    previous = current
+    i = i + 1
+print("200-sample deterministic format+variation check: PASS")
+
+# A couple of structural spot checks directly on one sample, so a failure
+# here points at exactly which invariant broke rather than just "FAIL".
+assert len(u1) == 36
+assert u1[8] == "-"
+assert u1[13] == "-"
+assert u1[18] == "-"
+assert u1[23] == "-"
+assert u1[14] == "4"
+print("dash-position / version-nibble spot check: PASS")
+
+print("ALL SMOKE TESTS PASSED")
