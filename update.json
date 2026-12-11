@@ -1,12 +1,18 @@
 {
   "name": "tigr-uuid",
   "description": "Portable Tigr UUID v4 formatting, validation, and deterministic generation helpers.",
-  "latest": "v0.1.6",
+  "latest": "v0.1.7",
   "versions": {
     "v0.1.6": {
       "url": "https://github.com/conkiubebong/tigr-uuid/releases/download/v0.1.6/tigr-uuid-v0.1.6.zip",
       "sha256": "b53e85904bd086100345b88d0e6972dd19cfe54a7df6365089763276086fa022",
       "date": "2026-12-11",
+      "dependencies": {}
+    },
+    "v0.1.7": {
+      "url": "https://github.com/conkiubebong/tigr-uuid/releases/download/v0.1.7/tigr-uuid-v0.1.7.zip",
+      "sha256": "97029278c9ff29de597db372aab56e6ee2909716bc29a7144406c1e85bed9eef",
+      "date": "2026-12-12",
       "dependencies": {}
     }
   },
