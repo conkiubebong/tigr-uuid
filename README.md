@@ -3,6 +3,18 @@
 Portable Tigr UUID helpers modelled on the small, explicit API of Go's
 `google/uuid` and Rust's `uuid` crate.
 
+## Capabilities
+
+Install `tigr-uuid` with `daomai install tigr-uuid` and import `uuid`. There are no external module dependencies. The release declares Windows x64 and Linux x64.
+
+| Task | Public API | Source |
+| --- | --- | --- |
+| Format caller-provided 16 bytes as canonical UUID v4 | `uuid4_from_bytes` | `uuid.tg` |
+| Generate repeatable UUID fixtures or process-local identifiers | `uuid4_from_seed`, `uuid4`, `validate_many_uuid4` | `uuid.tg` |
+| Check lowercase UUID v4 syntax, version and variant bits | `validate_uuid4_format` | `uuid.tg` |
+
+The process-local generator is for non-cryptographic identifiers. Use `uuid4_from_bytes` with caller-provided entropy when randomness is required.
+
 ## Install and import
 
 In your project, run `daomai install tigr-uuid`. The distribution exposes `uuid.tg` as `uuid`. Save this as `app.tg` and run `daomai run app.tg`.
